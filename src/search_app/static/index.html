@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NovaPay Knowledge Search</title>
+<style>
+  :root { --ink:#14213d; --muted:#5c677d; --line:#e3e7ee; --accent:#0f6cbd; --bg:#f6f8fb; --card:#fff; --good:#107c41; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--ink); color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:20px; font-weight:600; }
+  header p { margin:4px 0 0; color:#c7d0e0; font-size:13px; }
+  main { max-width:980px; margin:24px auto; padding:0 16px; }
+  form { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  textarea { width:100%; min-height:70px; padding:10px 12px; font:inherit; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:10px; }
+  select, input[type=number] { padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  label { font-size:13px; color:var(--muted); display:flex; gap:6px; align-items:center; }
+  button { margin-left:auto; background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 18px; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  .examples { margin-top:10px; font-size:13px; color:var(--muted); }
+  .examples a { color:var(--accent); cursor:pointer; margin-right:12px; text-decoration:none; }
+  .answer { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; padding:16px 18px; margin-top:20px; white-space:pre-wrap; }
+  .meta { font-size:12px; color:var(--muted); margin-top:10px; }
+  .badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:20px; background:#eef3fb; color:var(--accent); margin-right:6px; }
+  .badge.cache { background:#e7f5ec; color:var(--good); }
+  .hit { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-top:12px; }
+  .hit h3 { margin:0 0 6px; font-size:15px; }
+  .hit p { margin:6px 0 0; color:#2d3748; }
+  .score { float:right; font-size:12px; color:var(--muted); }
+  .err { color:#b42318; margin-top:16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NovaPay Knowledge Search</h1>
+  <p>Semantic search over support tickets, disputes, fraud alerts, policies and product terms - Azure Cosmos DB vector search + Microsoft Foundry</p>
+</header>
+<main>
+  <form id="f">
+    <textarea id="q" placeholder="Ask a question, e.g. Why are international transfers held for review?" required minlength="3" maxlength="500"></textarea>
+    <div class="row">
+      <label>Type
+        <select id="docType">
+          <option value="">All</option>
+          <option value="support_ticket">Support tickets</option>
+          <option value="dispute_case">Dispute cases</option>
+          <option value="fraud_alert">Fraud alerts</option>
+          <option value="policy">Policies</option>
+          <option value="kb_article">Help articles</option>
+          <option value="merchant_profile">Merchant profiles</option>
+          <option value="product_terms">Product terms</option>
+        </select>
+      </label>
+      <label>Region
+        <select id="region">
+          <option value="">All</option><option>US</option><option>UK</option><option>EU</option>
+          <option>CA</option><option>AU</option><option>SG</option><option>IN</option>
+        </select>
+      </label>
+      <label>Top K <input id="topK" type="number" min="1" max="20" value="5" style="width:64px"></label>
+      <label><input id="summarize" type="checkbox" checked> AI summary</label>
+      <button id="go" type="submit">Search</button>
+    </div>
+    <div class="examples">Try:
+      <a data-q="How do we handle duplicate charge disputes and what evidence do merchants provide?">duplicate charges</a>
+      <a data-q="What are the signals of an account takeover and what action did analysts take?">account takeover</a>
+      <a data-q="Why was a crypto withdrawal put on hold?">crypto holds</a>
+      <a data-q="What are the KYC requirements for beneficial owners of a business?">KYB owners</a>
+    </div>
+  </form>
+  <div id="out"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+document.querySelectorAll(".examples a").forEach(a => a.onclick = () => { $("q").value = a.dataset.q; $("f").requestSubmit(); });
+
+$("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const body = {
+    query: $("q").value.trim(),
+    topK: Number($("topK").value) || 5,
+    docType: $("docType").value || null,
+    region: $("region").value || null,
+    summarize: $("summarize").checked,
+  };
+  $("go").disabled = true; $("go").textContent = "Searching...";
+  $("out").innerHTML = "";
+  try {
+    const r = await fetch("/api/search", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail ? JSON.stringify(data.detail) : r.statusText);
+    render(data);
+  } catch (err) {
+    $("out").innerHTML = `<div class="err">Search failed: ${esc(err.message)}</div>`;
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Search";
+  }
+};
+
+function render(d) {
+  const t = d.timingsMs || {};
+  const timing = Object.entries(t).map(([k, v]) => `${k} ${v} ms`).join(" · ");
+  const cache = d.cached ? `<span class="badge cache">cache: ${esc(d.cached)}</span>` : "";
+  let html = "";
+  if (d.answer) html += `<div class="answer">${esc(d.answer)}<div class="meta">${cache}${esc(timing)}</div></div>`;
+  else html += `<div class="meta" style="margin-top:16px">${cache}${esc(timing)}</div>`;
+  if (!d.results.length) html += `<div class="hit">No results above the similarity threshold.</div>`;
+  d.results.forEach((h, i) => {
+    html += `<div class="hit"><span class="score">similarity ${esc(h.score)}</span>
+      <h3>[${i + 1}] ${esc(h.title)}</h3>
+      <span class="badge">${esc(h.docType)}</span><span class="badge">${esc(h.region)}</span><span class="badge">${esc(h.productName || h.product)}</span>
+      <p>${esc(h.content)}</p></div>`;
+  });
+  $("out").innerHTML = html;
+}
+</script>
+</body>
+</html>
